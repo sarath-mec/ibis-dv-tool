@@ -1,0 +1,6 @@
+ibis-framework[mssql,postgres,bigquery]
+pandas
+numpy
+pyyaml
+fuzzywuzzy
+python-Levenshtein
