@@ -11,6 +11,26 @@ target. It's built on [Ibis](https://ibis-project.org/), so each query is writte
 to the SQL dialect of each backend. It was built for SQL Server / Postgres → BigQuery replication (e.g. Datastream / CDC),
 but any Ibis backend should work.
 
+## The core idea: COUNT, MIN and MAX
+
+The same idea as [simple-dv-tool](https://github.com/sarath-mec/simple-dv-tool#why-count-min-and-max): instead of
+copying rows between databases, compare **aggregate fingerprints** that every database computes the same way:
+
+| Level | Metric |
+|---|---|
+| table | `COUNT(*)` |
+| column (per batch) | `COUNT(DISTINCT c)`, `MIN(c)`, `MAX(c)` |
+
+These functions work on **numeric, string and date/timestamp columns alike**. `MIN` and `MAX` give the smallest and
+largest number, the first and last string in sort order, or the earliest and latest date. So one aggregate expression
+covers every column of every table, whatever its type, with no per-type logic. `SUM` or `AVG` only work on numbers, and
+hashes or checksums are written differently in every engine.
+
+Ibis adds to this: the aggregate is written once (`t[c].nunique()`, `t[c].min()`, `t[c].max()`) and compiled to each
+backend's SQL. The fingerprint therefore works for any source and target pair. Splitting into key-range batches
+narrows a difference down to a column and a key range. Row-level comparison (detailed mode) is only used for tables
+small enough to pull into pandas.
+
 ---
 
 ## How it works
@@ -147,7 +167,7 @@ composite-key variant that uses `ROW_NUMBER` and per-key-part lower/upper predic
 4. **Compare cells** for keys that appear exactly once on each side. Cells differ if `src != tgt`, except that two NULLs
    count as equal. Each difference becomes a `Row: Column Diff` row with the key, column, source value and target value.
 
-**5b. Summary mode: compare aggregates** (`summary_data_validation`). For the whole table or each batch, run one
+**5b. Summary mode: compare aggregates, the core idea** (`summary_data_validation`). For the whole table or each batch, run one
 aggregate query per side that computes `COUNT(DISTINCT colN)`, `MIN(colN)` and `MAX(colN)` for every column. The query
 runs inside each database, so no rows are pulled. The two single-row results are aligned the same way as above and
 reshaped into `(metric, column)` pairs. Each pair that differs becomes a `Summary Metric: Column Diff` row.
